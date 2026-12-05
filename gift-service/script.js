@@ -1,0 +1,445 @@
+/* ============================================================ */
+/* БЛОК 1: ИМИТАЦИЯ БАЗЫ ДАННЫХ (localStorage) */
+/* ============================================================ */
+
+// Очистка старой памяти при самом первом запуске, чтобы не было конфликтов
+if (!localStorage.getItem('version_2')) {
+    localStorage.clear();
+    localStorage.setItem('version_2', 'true');
+}
+
+// Функция загружает список всех пользователей из памяти браузера
+function getUsersDB() {
+    const usersStr = localStorage.getItem('users'); // Пытаемся взять строку по ключу 'users'
+    return usersStr ? JSON.parse(usersStr) : [];    // Если есть — превращаем в массив, если нет — пустой массив
+}
+
+// Функция сохраняет список пользователей в память
+function saveUsersDB(usersArray) {
+    localStorage.setItem('users', JSON.stringify(usersArray)); 
+}
+
+// Функция загружает напоминания
+function getRemindersDB() {
+    const remStr = localStorage.getItem('reminders');
+    if (!remStr) {
+        // Если напоминаний еще нет, создаем базовые (праздники для всех)
+        const defaultReminders = [
+            { id: 1, date: "2026-11-29", name: "День матери", user: "all" },
+            { id: 2, date: "2026-10-18", name: "День отца", user: "all" },
+            { id: 3, date: "2027-01-01", name: "Новый год", user: "all" }
+        ];
+        // Возвращаем базовый список
+        return defaultReminders; 
+    }
+    return JSON.parse(remStr);
+}
+
+// Функция сохраняет напоминания
+function saveRemindersDB(remindersArray) {
+    localStorage.setItem('reminders', JSON.stringify(remindersArray));
+}
+
+/* ============================================================ */
+/* БЛОК 2: БАЗА ТОВАРОВ И ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ */
+/* ============================================================ */
+
+// Массив всех товаров. 
+const products = [
+    { id: 1, title: "Набор для кофе", price: 1500, gender: "any", target: ["mother", "father", "colleague", "friend"], img: "https://images.unsplash.com/photo-1544787219-7f47ccb76574?q=80&w=400", desc: "Отличный набор для любителей кофе.", link: "https://www.ozon.ru/" },
+    { id: 2, title: "Спортивная бутылка", price: 2500, gender: "male", target: ["father", "friend", "colleague"], img: "https://images.unsplash.com/photo-1602143407151-7111542de6e8?q=80&w=400", desc: "Удобная бутылка для тренировок.", link: "https://www.wildberries.ru/" },
+    { id: 3, title: "Косметичка", price: 1000, gender: "female", target: ["mother", "friend", "colleague"], img: "https://images.unsplash.com/photo-1596462502278-27bfdc403348?q=80&w=400", desc: "Стильная косметичка для девушки.", link: "https://www.ozon.ru/" },
+    { id: 4, title: "Книга 'Бестселлер'", price: 800, gender: "any", target: ["mother", "father", "friend", "colleague"], img: "https://images.unsplash.com/photo-1544947950-fa07a98d237f?q=80&w=400", desc: "Интересная книга.", link: "https://www.litres.ru/" },
+    { id: 5, title: "Наушники", price: 4500, gender: "any", target: ["friend", "colleague"], img: "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?q=80&w=400", desc: "Беспроводные наушники.", link: "https://market.yandex.ru/" },
+    { id: 6, title: "Шарф ручной работы", price: 1200, gender: "female", target: ["mother", "friend"], img: "https://images.unsplash.com/photo-1520903920243-00d872a2d1c9?q=80&w=400", desc: "Теплый и уютный шарф.", link: "https://www.wildberries.ru/" },
+    { id: 7, title: "Набор инструментов", price: 3500, gender: "male", target: ["father", "friend"], img: "https://images.unsplash.com/photo-1530124566582-a618bc2615dc?q=80&w=400", desc: "Для домашнего мастера.", link: "https://www.ozon.ru/" },
+    { id: 8, title: "Сертификат в СПА", price: 5000, gender: "female", target: ["mother", "friend"], img: "https://images.unsplash.com/photo-1540555700478-4be289fbecef?q=80&w=400", desc: "Расслабляющий день.", link: "https://www.ozon.ru/" }
+];
+
+// Переменные состояния
+let favorites = [];              
+let currentScreen = 'screen-home'; 
+let currentProductId = null;     
+let previousScreen = 'screen-home'; 
+let userAnswers = { target: "", occasion: "", interests: "", budget: 999999 }; 
+let currentUser = null;          
+
+/* ============================================================ */
+/* БЛОК 3: НАВИГАЦИЯ И АВТОРИЗАЦИЯ */
+/* ============================================================ */
+
+function showScreen(screenId) {
+    if (screenId === 'screen-product') {
+        previousScreen = currentScreen;
+    }
+
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+    document.getElementById(screenId).classList.add('active');
+    
+    document.querySelectorAll('.nav-btn').forEach(btn => {
+        if (btn.dataset.target === screenId) btn.classList.add('active');
+        else btn.classList.remove('active');
+    });
+
+    if (screenId === 'screen-favorites') renderFavorites();
+    if (screenId === 'screen-home') renderCatalog(products);
+    
+    if (screenId === 'screen-reminders') {
+        renderReminders();
+        document.getElementById('reminders-warning').style.display = currentUser ? 'none' : 'block';
+    }
+    
+    currentScreen = screenId;
+}
+
+document.querySelectorAll('.nav-btn').forEach(btn => {
+    btn.addEventListener('click', () => showScreen(btn.dataset.target));
+});
+
+function goBack() { 
+    showScreen(previousScreen); 
+}
+
+function login() {
+    const loginInput = document.getElementById('auth-login').value.trim();
+    const passInput = document.getElementById('auth-password').value.trim();
+
+    if (!loginInput || !passInput) { 
+        alert('Введите логин и пароль!'); 
+        return; 
+    }
+
+    let users = getUsersDB(); 
+    let existingUser = users.find(u => u.login === loginInput); 
+
+    if (existingUser) {
+        if (existingUser.password !== passInput) {
+            alert('Неверный пароль!');
+            return;
+        }
+        alert(`С возвращением, ${existingUser.login}!`);
+    } else {
+        users.push({ login: loginInput, password: passInput });
+        saveUsersDB(users); 
+        alert(`Аккаунт ${loginInput} успешно создан!`);
+    }
+
+    currentUser = loginInput; 
+    localStorage.setItem('giftCurrentUser', currentUser); 
+    updateAuthUI(); 
+    showScreen('screen-home'); 
+}
+
+function logout() {
+    currentUser = null;
+    localStorage.removeItem('giftCurrentUser'); 
+    updateAuthUI();
+    showScreen('screen-home');
+}
+
+function updateAuthUI() {
+    const loginBtn = document.getElementById('login-btn');
+    const logoutBtn = document.getElementById('logout-btn');
+    const greeting = document.getElementById('user-greeting');
+
+    if (currentUser) {
+        loginBtn.style.display = 'none';
+        logoutBtn.style.display = 'inline-block';
+        greeting.style.display = 'inline-block';
+        greeting.innerText = `Привет, ${currentUser}`;
+    } else {
+        loginBtn.style.display = 'inline-block';
+        logoutBtn.style.display = 'none';
+        greeting.style.display = 'none';
+    }
+}
+
+/* ============================================================ */
+/* БЛОК 4: КАТАЛОГ И ФИЛЬТРЫ */
+/* ============================================================ */
+
+function renderCatalog(items) {
+    const grid = document.getElementById('catalog-grid');
+    grid.innerHTML = ''; 
+
+    if (items.length === 0) { 
+        grid.innerHTML = '<p>Ничего не найдено.</p>'; 
+        return; 
+    }
+
+    items.forEach(product => {
+        const isFav = favorites.includes(product.id); 
+        grid.innerHTML += `
+            <div class="product-card">
+                <div class="product-image-container"><img src="${product.img}" alt="${product.title}"></div>
+                <h3>${product.title}</h3>
+                <div class="product-price">${product.price} ₽</div>
+                <div class="card-actions">
+                    <button class="btn-primary" onclick="openProduct(${product.id})">Купить</button>
+                    <button class="btn-heart ${isFav ? 'active' : ''}" onclick="toggleFavorite(${product.id})">${isFav ? '♥' : '♡'}</button>
+                </div>
+            </div>
+        `;
+    });
+    document.getElementById('found-count').innerText = items.length; 
+}
+
+function applyFilters() {
+    const min = parseInt(document.getElementById('filter-price-min').value) || 0;
+    const max = parseInt(document.getElementById('filter-price-max').value) || Infinity;
+    const gender = document.getElementById('filter-gender').value;
+
+    const filtered = products.filter(p => {
+        const matchPrice = p.price >= min && p.price <= max;
+        const matchGender = gender === 'any' || p.gender === gender || p.gender === 'any';
+        return matchPrice && matchGender;
+    });
+    
+    renderCatalog(filtered); 
+}
+
+function resetFilters() {
+    document.getElementById('filter-price-min').value = '';
+    document.getElementById('filter-price-max').value = '';
+    document.getElementById('filter-gender').value = 'any';
+    renderCatalog(products); 
+}
+
+/* ============================================================ */
+/* БЛОК 5: ИЗБРАННОЕ */
+/* ============================================================ */
+
+function toggleFavorite(id) {
+    if (favorites.includes(id)) {
+        favorites = favorites.filter(favId => favId !== id);
+    } else {
+        favorites.push(id);
+    }
+    
+    if (currentScreen === 'screen-home') renderCatalog(products);
+    if (currentScreen === 'screen-favorites') renderFavorites();
+    
+    if (currentProductId === id) {
+        const favBtn = document.getElementById('detail-fav-btn');
+        const isFav = favorites.includes(id);
+        favBtn.classList.toggle('active', isFav);
+        favBtn.innerText = isFav ? '♥' : '♡';
+    }
+}
+
+function renderFavorites() {
+    const grid = document.getElementById('favorites-grid');
+    grid.innerHTML = '';
+    
+    const favProducts = products.filter(p => favorites.includes(p.id));
+
+    if (favProducts.length === 0) {
+        grid.innerHTML = '<p style="font-size: 18px; color: #777;">В избранном пока пусто.</p>';
+    } else {
+        favProducts.forEach(product => {
+            grid.innerHTML += `
+                <div class="product-card">
+                    <div class="product-image-container"><img src="${product.img}" alt="${product.title}"></div>
+                    <h3>${product.title}</h3>
+                    <div class="product-price">${product.price} ₽</div>
+                    <div class="card-actions">
+                        <button class="btn-primary" onclick="openProduct(${product.id})">Купить</button>
+                        <button class="btn-outline" onclick="toggleFavorite(${product.id})">Удалить</button>
+                    </div>
+                </div>
+            `;
+        });
+    }
+
+    const totalPrice = favProducts.reduce((sum, p) => sum + p.price, 0);
+    document.getElementById('fav-count').innerText = favProducts.length;
+    document.getElementById('fav-total').innerText = products.length;
+    document.getElementById('fav-total-price').innerText = totalPrice + ' ₽';
+}
+
+/* ============================================================ */
+/* БЛОК 6: ДЕТАЛЬНАЯ КАРТОЧКА ТОВАРА */
+/* ============================================================ */
+
+function openProduct(id) {
+    const product = products.find(p => p.id === id); 
+    currentProductId = id;
+    
+    document.getElementById('detail-title').innerText = product.title;
+    document.getElementById('detail-price').innerText = product.price + ' ₽';
+    document.getElementById('detail-desc').innerText = product.desc;
+    document.getElementById('detail-img').src = product.img;
+    document.getElementById('detail-marketplace-link').href = product.link;
+    
+    const favBtn = document.getElementById('detail-fav-btn');
+    const isFav = favorites.includes(id);
+    favBtn.classList.toggle('active', isFav);
+    favBtn.innerText = isFav ? '♥' : '♡';
+
+    showScreen('screen-product');
+}
+
+function toggleDetailFavorite() { 
+    toggleFavorite(currentProductId); 
+}
+
+/* ============================================================ */
+/* БЛОК 7: ОПРОС */
+/* ============================================================ */
+
+let surveyStep = 1; 
+
+const surveyData = [
+    { question: "1. Кому вы выбираете подарок?", options: [{ text: "Маме", value: "mother" }, { text: "Папе", value: "father" }, { text: "Другу", value: "friend" }, { text: "Коллеге", value: "colleague" }] },
+    { question: "2. Какой повод?", options: [{ text: "День рождения", value: "birthday" }, { text: "Новый год", value: "newyear" }, { text: "8 марта", value: "march8" }, { text: "Просто так", value: "justbecause" }] },
+    { question: "3. Интересы?", options: [{ text: "Спорт", value: "спорт" }, { text: "Книги", value: "книги" }, { text: "Красота", value: "красота" }, { text: "Технологии", value: "технологии" }] },
+    { question: "4. Бюджет?", options: [{ text: "До 1 000 ₽", value: 1000 }, { text: "1 000–3 000 ₽", value: 3000 }, { text: "3 000–5 000 ₽", value: 5000 }, { text: "Более 5 000 ₽", value: 999999 }] }
+];
+
+function renderSurvey() {
+    const data = surveyData[surveyStep - 1]; 
+    
+    document.getElementById('survey-step-num').innerText = surveyStep;
+    document.getElementById('survey-question-text').innerText = data.question;
+    document.getElementById('survey-progress-fill').style.width = (surveyStep / 4 * 100) + '%';
+    
+    const optionsList = document.getElementById('survey-options-list');
+    optionsList.innerHTML = '';
+    data.options.forEach(opt => {
+        optionsList.innerHTML += `<label class="option-item"><input type="radio" name="survey" value="${opt.value}" onchange="saveAnswer(${surveyStep}, '${opt.value}')"> ${opt.text}</label>`;
+    });
+    
+    document.getElementById('survey-next-btn').innerText = surveyStep === 4 ? "Подобрать" : "Далее";
+}
+
+function saveAnswer(step, value) {
+    if (step === 1) userAnswers.target = value;
+    if (step === 2) userAnswers.occasion = value;
+    if (step === 3) userAnswers.interests = value;
+    if (step === 4) userAnswers.budget = parseInt(value); 
+}
+
+function nextSurveyStep() {
+    let isChecked = document.querySelector('input[name="survey"]:checked');
+    if (!isChecked) { 
+        alert("Выберите вариант!"); 
+        return; 
+    }
+
+    if (surveyStep < 4) { 
+        surveyStep++; 
+        renderSurvey(); 
+    } else { 
+        showScreen('screen-results'); 
+        renderResultsWithFilter(); 
+    }
+}
+
+function prevSurveyStep() {
+    if (surveyStep > 1) { 
+        surveyStep--; 
+        renderSurvey(); 
+    } else { 
+        showScreen('screen-home'); 
+    }
+}
+
+function renderResultsWithFilter() {
+    const grid = document.getElementById('results-grid');
+    grid.innerHTML = '';
+    
+    const matched = products.filter(p => {
+        const matchTarget = p.target.includes(userAnswers.target);
+        const matchBudget = p.price <= userAnswers.budget;
+        return matchTarget && matchBudget;
+    });
+
+    if (matched.length === 0) {
+        grid.innerHTML = '<p>Ничего не найдено. Попробуйте изменить бюджет.</p>';
+    } else {
+        matched.forEach(product => {
+            grid.innerHTML += `
+                <div class="product-card">
+                    <div class="product-image-container"><img src="${product.img}" alt="${product.title}"></div>
+                    <h3>${product.title}</h3>
+                    <div class="product-price">${product.price} ₽</div>
+                    <button class="btn-primary" onclick="openProduct(${product.id})">Купить</button>
+                </div>
+            `;
+        });
+    }
+}
+
+/* ============================================================ */
+/* БЛОК 8: НАПОМИНАНИЯ */
+/* ============================================================ */
+
+function renderReminders() {
+    const list = document.getElementById('reminders-list');
+    list.innerHTML = '';
+    
+    let allReminders = getRemindersDB(); 
+    
+    const userReminders = allReminders.filter(rem => rem.user === "all" || rem.user === currentUser);
+
+    userReminders.forEach(rem => {
+        const dateParts = rem.date.split('-');
+        const formattedDate = `${dateParts[2]}.${dateParts[1]}.${dateParts[0]}`;
+        
+        list.innerHTML += `
+            <li>
+                <span><strong>${formattedDate}</strong> — ${rem.name}</span>
+                <button class="btn-delete-reminder" onclick="deleteReminder(${rem.id})" title="Удалить">✖</button>
+            </li>
+        `;
+    });
+}
+
+function addReminder() {
+    if (!currentUser) {
+        alert('Войдите в аккаунт, чтобы добавлять напоминания!');
+        showScreen('screen-auth');
+        return;
+    }
+
+    const name = document.getElementById('reminder-name').value;
+    const date = document.getElementById('reminder-date').value;
+    if (!name || !date) { 
+        alert('Заполните название и дату!'); 
+        return; 
+    }
+
+    let allReminders = getRemindersDB(); 
+    allReminders.push({ id: Date.now(), date: date, name: name, user: currentUser });
+    saveRemindersDB(allReminders); 
+    
+    renderReminders(); 
+    
+    document.getElementById('reminder-name').value = '';
+    document.getElementById('reminder-date').value = '';
+}
+
+function deleteReminder(id) {
+    let allReminders = getRemindersDB();
+    allReminders = allReminders.filter(rem => rem.id !== id); 
+    saveRemindersDB(allReminders);
+    renderReminders();
+}
+
+/* ============================================================ */
+/* БЛОК 9: ЗАПУСК */
+/* ============================================================ */
+
+function init() {
+    const savedUser = localStorage.getItem('giftCurrentUser');
+    if (savedUser) {
+        currentUser = savedUser;
+    }
+    
+    updateAuthUI(); 
+    renderCatalog(products); 
+    renderSurvey();          
+    renderReminders();       
+}
+
+init();
